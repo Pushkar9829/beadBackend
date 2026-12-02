@@ -172,73 +172,166 @@ function flag(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
   if (typeof value === 'boolean') return value;
   const s = String(value).trim().toLowerCase();
-  if (['true', 'yes', '1', 'active'].includes(s)) return true;
-  if (['false', 'no', '0', 'inactive'].includes(s)) return false;
+  if (['true', 'yes', 'y', '1', 'active', 'show', 'visible', 'live'].includes(s)) return true;
+  if (['false', 'no', 'n', '0', 'inactive', 'hide', 'hidden', 'draft'].includes(s)) return false;
   return fallback;
 }
 
+// Sheet column headers are matched loosely: "Product Name", "product_name" and "name" all mean the name.
+const IMPORT_COLUMNS = {
+  name: ['name', 'productname', 'product', 'title', 'itemname'],
+  family: ['family', 'type', 'house', 'producttype'],
+  price: ['price', 'sellingprice', 'saleprice', 'rate', 'priceinr'],
+  compareAtPrice: ['mrp', 'compareatprice', 'compareat', 'originalprice', 'oldprice'],
+  stock: ['stock', 'qty', 'quantity', 'inventory', 'stockqty'],
+  sku: ['sku', 'code', 'productcode', 'itemcode'],
+  slug: ['slug', 'urlslug'],
+  category: ['category', 'categoryname', 'subcategory', 'categoryslug'],
+  shortDescription: ['shortdescription', 'short', 'tagline', 'subtitle'],
+  description: ['description', 'details', 'desc', 'longdescription'],
+  benefits: ['benefits', 'benefit', 'energybenefits'],
+  images: ['images', 'image', 'imageurl', 'imageurls', 'photo', 'photos', 'imagefile', 'imagefiles', 'picture'],
+  colorHex: ['colorhex', 'color', 'colour'],
+  isActive: ['isactive', 'active', 'status', 'visible', 'show'],
+  featured: ['featured', 'feature'],
+};
+const COLUMN_OF = new Map(Object.entries(IMPORT_COLUMNS).flatMap(([field, names]) => names.map((n) => [n, field])));
+
+function normalizeRow(raw) {
+  const row = {};
+  for (const [key, value] of Object.entries(raw || {})) {
+    const field = COLUMN_OF.get(String(key).toLowerCase().replace(/[^a-z0-9]/g, ''));
+    if (field && (row[field] === undefined || row[field] === '')) row[field] = value;
+  }
+  return row;
+}
+
+const money = (value) => {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const n = Number(String(value).replace(/[,₹\s]|rs\.?|inr/gi, ''));
+  return Number.isFinite(n) ? n : NaN;
+};
+
+/**
+ * Bulk listing from an Excel/CSV sheet (admin). Each row creates a product, or updates the one with the
+ * same SKU (or the same URL slug when there is no SKU). Images may be web links or the file names of
+ * pictures already uploaded in Admin -> Media. The family may be left empty when the category implies it.
+ * Responds with a per-row report (sheet row numbers) so the admin can fix and re-upload only what failed.
+ */
 exports.adminImport = asyncHandler(async (req, res) => {
   const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 500) : [];
   if (!rows.length) return res.status(400).json({ message: 'The sheet has no rows.' });
-  const categories = await Category.find().select('name slug').lean();
+  const headerRow = Number(req.body?.headerRow) || 1;
+
+  const categories = await Category.find().select('name slug family').lean();
   const categoryBy = new Map();
   for (const category of categories) {
-    if (category.slug) categoryBy.set(String(category.slug).toLowerCase(), category._id);
-    if (category.name) categoryBy.set(String(category.name).trim().toLowerCase(), category._id);
+    if (category.slug) categoryBy.set(String(category.slug).toLowerCase(), category);
+    if (category.name) categoryBy.set(String(category.name).trim().toLowerCase(), category);
   }
+  const Media = require('../models/Media');
+  const mediaCache = new Map();
+  async function imageUrl(token) {
+    if (/^(https?:)?\/\//i.test(token) || token.startsWith('/')) return token;
+    const key = token.toLowerCase();
+    if (!mediaCache.has(key)) {
+      const rx = new RegExp(`^${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+      const media = await Media.findOne({ $or: [{ originalName: rx }, { filename: rx }] }).sort({ createdAt: -1 }).lean();
+      mediaCache.set(key, media?.url || null);
+    }
+    return mediaCache.get(key);
+  }
+
   let created = 0;
   let updated = 0;
   const failed = [];
-  for (const row of rows) {
+  const results = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const sheetRow = Number(rows[i]?.__row) || headerRow + 1 + i;
+    const row = normalizeRow(rows[i]);
+    if (Object.values(row).every((v) => v === undefined || String(v).trim() === '')) continue; // blank line
     const name = toStr(row.name, 200);
+    const fail = (message) => failed.push({ row: sheetRow, name, message });
     if (!name) {
-      failed.push({ name: '', message: 'Name is required.' });
+      fail('Name is missing.');
       continue;
     }
-    const familyRaw = toStr(row.family, 40).toLowerCase();
-    const family = FAMILIES.includes(familyRaw) ? familyRaw : '';
-    const price = Number(String(row.price ?? '').replace(/[,₹\s]/g, ''));
-    if (!family || !Number.isFinite(price) || price < 0) {
-      failed.push({ name, message: 'Each row needs a family (crystals, rudraksha, gemstones, others) and a price.' });
+    const price = money(row.price);
+    if (price === null || Number.isNaN(price) || price < 0) {
+      fail('Price is missing or not a number.');
       continue;
     }
-    const sku = toStr(row.sku, 80);
-    const slug = slugifyName(toStr(row.slug, 160) || name);
-    const categoryKey = toStr(row.category || row.categorySlug, 160).toLowerCase();
-    const images = String(row.image || row.images || '')
-      .split(/[|,]/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .slice(0, 8);
+
+    const categoryKey = toStr(row.category, 160).toLowerCase();
+    let category = null;
+    if (categoryKey) {
+      category = categoryBy.get(categoryKey) || null;
+      if (!category) {
+        fail(`Category "${toStr(row.category, 160)}" was not found. Use a name from the Categories sheet of the template.`);
+        continue;
+      }
+    }
+    const familyRaw = toStr(row.family, 40).toLowerCase().replace(/s$/, '');
+    let family = FAMILIES.find((f) => f.replace(/s$/, '') === familyRaw) || '';
+    if (!family && toStr(row.family, 40)) {
+      fail(`Family "${toStr(row.family, 40)}" is not one of: crystals, rudraksha, gemstones, others.`);
+      continue;
+    }
+    if (!family) {
+      const catFamilies = Array.isArray(category?.family) ? category.family : category?.family ? [category.family] : [];
+      family = catFamilies.length === 1 ? catFamilies[0] : 'others';
+    }
+
+    const images = [];
+    const missingImages = [];
+    for (const token of String(row.images ?? '').split(/[|,\n]/).map((t) => t.trim()).filter(Boolean).slice(0, 8)) {
+      const url = await imageUrl(token);
+      if (url) images.push(url);
+      else missingImages.push(token);
+    }
+    if (missingImages.length) {
+      fail(`Image ${missingImages.map((m) => `"${m}"`).join(', ')} not found. Upload it in Admin → Media first, or use a full web link.`);
+      continue;
+    }
+
+    const compareAt = money(row.compareAtPrice);
+    const benefits = String(row.benefits ?? '').split(/[|\n;]/).map((b) => b.trim()).filter(Boolean).slice(0, 8);
     const data = {
       name,
       family,
       price,
-      stock: Math.max(0, Math.floor(Number(row.stock) || 0)),
       description: toStr(row.description, 8000),
-      shortDescription: toStr(row.shortDescription || row.short, 500),
+      shortDescription: toStr(row.shortDescription, 500),
       isActive: flag(row.isActive, true),
       featured: flag(row.featured, false),
     };
-    if (sku) data.sku = sku;
+    if (row.stock !== undefined && String(row.stock).trim() !== '') data.stock = Math.max(0, Math.floor(Number(row.stock) || 0));
+    if (compareAt && compareAt > price) data.compareAtPrice = compareAt;
+    if (benefits.length) data.benefits = benefits;
     if (images.length) data.images = images;
-    const color = toStr(row.colorHex || row.color, 20);
-    if (color) data.colorHex = color;
-    if (categoryKey && categoryBy.has(categoryKey)) data.categoryId = categoryBy.get(categoryKey);
+    if (category) data.categoryId = category._id;
+    const color = toStr(row.colorHex, 20).trim();
+    if (/^#?[0-9a-f]{6}$/i.test(color)) data.colorHex = color.startsWith('#') ? color : `#${color}`;
+
+    const sku = toStr(row.sku, 80).trim();
+    const slug = slugifyName(toStr(row.slug, 160) || name);
     try {
       const existing = sku ? await Product.findOne({ sku }) : await Product.findOne({ slug });
       if (existing) {
-        await Product.updateOne({ _id: existing._id }, data);
+        await Product.updateOne({ _id: existing._id }, { $set: data }, { runValidators: true });
         updated += 1;
+        results.push({ row: sheetRow, name, action: 'updated', id: existing._id });
       } else {
-        await Product.create({ ...data, slug, sku: sku || makeSku(name) });
+        const product = await Product.create({ stock: 0, ...data, slug, sku: sku || makeSku(name) });
         created += 1;
+        results.push({ row: sheetRow, name, action: 'created', id: product._id });
       }
     } catch (err) {
-      failed.push({ name, message: err.message || 'Could not save this row.' });
+      const msg = err?.code === 11000 ? 'Another product already uses this SKU or name (URL).' : err.message || 'Could not save this row.';
+      fail(msg);
     }
   }
-  res.json({ created, updated, failed: failed.slice(0, 30), failedCount: failed.length });
+  res.json({ created, updated, failed: failed.slice(0, 200), failedCount: failed.length, results: results.slice(0, 500) });
 });
 
 exports.adminCreate = asyncHandler(async (req, res) => {
