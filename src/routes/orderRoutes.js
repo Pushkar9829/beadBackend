@@ -2,6 +2,7 @@ const express = require('express');
 const ctrl = require('../controllers/orderController');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
+const { uploadCertificate } = require('../middleware/upload');
 
 // Per-user throttle on order placement and carrier lookups.
 const perUser = (max) => rateLimit({ windowMs: 60 * 1000, max, key: (req) => String(req.user?._id || req.ip) });
@@ -21,6 +22,8 @@ router.post('/admin/:id/ship', requireAuth, requireAdmin, ctrl.adminShip);
 router.post('/admin/:id/track', requireAuth, requireAdmin, ctrl.adminTrack);
 router.post('/admin/:id/cancel-shipment', requireAuth, requireAdmin, ctrl.adminCancelShipment);
 router.get('/admin/:id/label', requireAuth, requireAdmin, ctrl.adminShipmentLabel);
+router.post('/admin/:id/certificates', requireAuth, requireAdmin, uploadCertificate, ctrl.adminAddCertificate);
+router.delete('/admin/:id/certificates/:certId', requireAuth, requireAdmin, ctrl.adminRemoveCertificate);
 router.post('/:id/track', requireAuth, perUser(10), ctrl.customerTrack);
 router.post('/:id/cashfree/verify', requireAuth, perUser(20), ctrl.verifyCashfree);
 router.post('/:id/cashfree/retry', requireAuth, perUser(5), ctrl.retryCashfree);

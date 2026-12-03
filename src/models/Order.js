@@ -8,6 +8,23 @@ const orderSchema = new mongoose.Schema(
     contactName: String,
     phone: String,
     items: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    // Crystal / gemstone certificates uploaded by the admin for this purchase (shown in the customer's orders).
+    certificates: {
+      type: [
+        {
+          url: { type: String, required: true },
+          key: String,
+          storage: String,
+          title: { type: String, trim: true, maxlength: 140 },
+          fileType: { type: String, enum: ['pdf', 'image'], default: 'pdf' },
+          itemIndex: { type: Number, default: null }, // which order line it belongs to, or null for the whole order
+          itemName: String,
+          uploadedAt: { type: Date, default: Date.now },
+          uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        },
+      ],
+      default: [],
+    },
     subtotal: { type: Number, required: true },
     discount: { type: Number, default: 0 },
     tax: { type: Number, default: 0 },

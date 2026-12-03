@@ -14,6 +14,7 @@ const { assertTransition, cancelOrder } = require('../services/orderLifecycleSer
 const { notify } = require('../services/notificationService');
 const cashfree = require('../services/cashfreeService');
 const ithink = require('../services/ithinkService');
+const { putFile, deleteStored } = require('../lib/objectStorage');
 const { evaluateRequest } = require('../services/returnPolicy');
 
 const ORDER_STATUSES = ['pending_payment', 'paid', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'returned'];
@@ -847,4 +848,62 @@ exports.customerTrack = asyncHandler(async (req, res) => {
   }
   const tracking = await trackOrderDoc(order);
   res.json({ order, tracking });
+});
+
+
+/* ---------------- certificates (admin uploads, customer downloads) ---------------- */
+
+const MAX_CERTIFICATES = 20;
+
+function itemLabel(item, index) {
+  const snap = item?.snapshot || {};
+  return String(snap.name || snap.engravingName || snap.intention?.name || (item?.kind === 'custom_bracelet' ? 'Custom bracelet' : `Item ${index + 1}`)).slice(0, 140);
+}
+
+// POST /orders/admin/:id/certificates (multipart: file, title?, itemIndex?)
+exports.adminAddCertificate = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Order not found.' });
+  const order = await Order.findById(req.params.id);
+  if (!order) return res.status(404).json({ message: 'Order not found.' });
+  if (!req.file) return res.status(400).json({ message: 'Choose a PDF or image of the certificate.' });
+  if ((order.certificates || []).length >= MAX_CERTIFICATES) return res.status(400).json({ message: `An order can hold up to ${MAX_CERTIFICATES} certificates.` });
+  const raw = req.body.itemIndex;
+  let itemIndex = null;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n >= (order.items || []).length) return res.status(400).json({ message: 'Pick an item from this order.' });
+    itemIndex = n;
+  }
+  const stored = await putFile(req.file, { folder: 'certificates' });
+  const itemName = itemIndex === null ? '' : itemLabel(order.items[itemIndex], itemIndex);
+  const title = toStr(req.body.title, 140).trim() || (itemName ? `${itemName} certificate` : 'Certificate of authenticity');
+  order.certificates.push({
+    url: stored.url,
+    key: stored.key,
+    storage: stored.storage,
+    title,
+    fileType: req.file.verifiedType?.kind === 'document' ? 'pdf' : 'image',
+    itemIndex,
+    itemName,
+    uploadedBy: req.user?._id,
+  });
+  order.timeline = order.timeline || [];
+  order.timeline.push({ status: order.status, note: `Certificate added: ${title}`, at: new Date() });
+  await order.save();
+  res.status(201).json({ order, certificate: order.certificates[order.certificates.length - 1] });
+});
+
+// DELETE /orders/admin/:id/certificates/:certId
+exports.adminRemoveCertificate = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Order not found.' });
+  const order = await Order.findById(req.params.id);
+  if (!order) return res.status(404).json({ message: 'Order not found.' });
+  const cert = (order.certificates || []).id(req.params.certId);
+  if (!cert) return res.status(404).json({ message: 'Certificate not found.' });
+  const { key, storage, url, title } = cert;
+  cert.deleteOne();
+  order.timeline.push({ status: order.status, note: `Certificate removed: ${title}`, at: new Date() });
+  await order.save();
+  if (key || url) deleteStored({ key, storage, url }).catch(() => {});
+  res.json({ order });
 });

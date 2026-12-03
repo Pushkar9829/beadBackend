@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
-const { ALLOWED_TYPES, MAX_IMAGE_MB, MAX_VIDEO_MB, MAX_VIDEO_BYTES, verifyUpload, safeOriginalName } = require('../lib/objectStorage');
+const { ALLOWED_TYPES, DOCUMENT_TYPES, MAX_IMAGE_MB, MAX_VIDEO_MB, MAX_VIDEO_BYTES, MAX_DOCUMENT_MB, verifyUpload, safeOriginalName } = require('../lib/objectStorage');
 
 // Disk, not memory: a multi-megabyte upload on a small EC2 instance otherwise sits entirely in the Node heap.
 const tmpDir = path.join(os.tmpdir(), 'kuberstones-uploads');
@@ -76,4 +76,48 @@ function uploadSingle(req, res, next) {
   });
 }
 
-module.exports = { upload, uploadSingle };
+// Order certificates: one PDF or image, verified by content like media uploads.
+const CERT_DECLARED_OK = new Set([...Object.keys(DOCUMENT_TYPES), 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/x-png', 'image/webp', 'image/gif', 'image/avif']);
+const certUpload = multer({
+  storage,
+  limits: { fileSize: Math.max(MAX_DOCUMENT_MB, MAX_IMAGE_MB) * 1024 * 1024, files: 1, fields: 10 },
+  fileFilter: (_req, file, cb) => {
+    if (CERT_DECLARED_OK.has(String(file.mimetype || '').toLowerCase())) return cb(null, true);
+    const err = new Error('Upload the certificate as a PDF or an image (JPEG, PNG, WebP).');
+    err.status = 400;
+    return cb(err);
+  },
+});
+
+function uploadCertificate(req, res, next) {
+  certUpload.single('file')(req, res, (err) => {
+    if (err) {
+      discardUpload(req);
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        err.status = 413;
+        err.message = `File is too large (max ${MAX_DOCUMENT_MB}MB for PDFs).`;
+      } else {
+        err.status = err.status || 400;
+      }
+      return next(err);
+    }
+    if (!req.file) return next();
+    try {
+      const verified = verifyUpload(req.file, { allowDocuments: true });
+      if (verified.kind === 'video') throw Object.assign(new Error('Upload the certificate as a PDF or an image.'), { status: 400 });
+      req.file.verifiedType = verified;
+      req.file.mimetype = verified.mime;
+      req.file.originalname = safeOriginalName(req.file.originalname);
+      const cleanup = () => discardUpload(req);
+      res.on('finish', cleanup);
+      res.on('close', cleanup);
+      return next();
+    } catch (verifyErr) {
+      discardUpload(req);
+      req.file = undefined;
+      return next(verifyErr);
+    }
+  });
+}
+
+module.exports = { upload, uploadSingle, uploadCertificate };

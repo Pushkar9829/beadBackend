@@ -17,6 +17,13 @@ const ALLOWED_TYPES = {
   'video/quicktime': { ext: '.mov', kind: 'video' },
 };
 
+// Documents are accepted only where a caller opts in (order certificates), never in the media library.
+const DOCUMENT_TYPES = {
+  'application/pdf': { ext: '.pdf', kind: 'document' },
+};
+const MAX_DOCUMENT_MB = 20;
+const MAX_DOCUMENT_BYTES = MAX_DOCUMENT_MB * 1024 * 1024;
+
 const MIME_ALIASES = { 'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg', 'image/x-png': 'image/png' };
 
 const MAX_IMAGE_MB = 50;
@@ -38,6 +45,7 @@ function ascii(buf, start, end) {
 /** Detects the real file type from magic bytes. Returns a whitelisted mime or null. */
 function sniffMime(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (ascii(buf, 0, 5) === '%PDF-') return 'application/pdf';
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
   if (ascii(buf, 0, 4) === 'GIF8') return 'image/gif';
@@ -75,7 +83,7 @@ function sampleBytes(file) {
  * and the size must be within the per-kind cap. Returns { mime, ext, kind } or throws (status 400/413).
  * Accepts a multer memory file (`buffer`) or a disk file (`path`).
  */
-function verifyUpload(file) {
+function verifyUpload(file, { allowDocuments = false } = {}) {
   const fail = (message, status = 400) => {
     const err = new Error(message);
     err.status = status;
@@ -83,17 +91,19 @@ function verifyUpload(file) {
   };
   if (!file || (!file.buffer && !file.path)) throw fail('No file uploaded.');
   const declared = normalizeMime(file.mimetype);
-  if (!ALLOWED_TYPES[declared]) throw fail('Only JPEG, PNG, WebP, GIF, AVIF images and MP4/WebM/MOV videos are allowed.');
+  const types = allowDocuments ? { ...ALLOWED_TYPES, ...DOCUMENT_TYPES } : ALLOWED_TYPES;
+  if (!types[declared]) throw fail(allowDocuments ? 'Only PDF files and JPEG, PNG, WebP, GIF, AVIF images are allowed.' : 'Only JPEG, PNG, WebP, GIF, AVIF images and MP4/WebM/MOV videos are allowed.');
   const detected = sniffMime(sampleBytes(file));
-  if (!detected) throw fail('The file contents do not match an allowed image or video type.');
+  if (!detected || !types[detected]) throw fail('The file contents do not match an allowed file type.');
   const isoPair = new Set(['video/mp4', 'video/quicktime']);
   if (detected !== declared && !(isoPair.has(detected) && isoPair.has(declared))) {
     throw fail('The file contents do not match its declared type.');
   }
-  const info = ALLOWED_TYPES[detected];
+  const info = types[detected];
   const size = Number(file.size) || (file.buffer ? file.buffer.length : 0);
   if (info.kind === 'image' && size > MAX_IMAGE_BYTES) throw fail(`Image is too large (max ${MAX_IMAGE_MB}MB).`, 413);
   if (info.kind === 'video' && size > MAX_VIDEO_BYTES) throw fail(`Video is too large (max ${MAX_VIDEO_MB}MB).`, 413);
+  if (info.kind === 'document' && size > MAX_DOCUMENT_BYTES) throw fail(`PDF is too large (max ${MAX_DOCUMENT_MB}MB).`, 413);
   return { mime: detected, ext: info.ext, kind: info.kind };
 }
 
@@ -255,6 +265,8 @@ async function deleteStored({ storage, key, filename, url } = {}) {
 }
 
 module.exports = {
+  DOCUMENT_TYPES,
+  MAX_DOCUMENT_MB,
   s3Enabled,
   putFile,
   putLocalFile,
