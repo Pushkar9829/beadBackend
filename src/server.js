@@ -185,6 +185,8 @@ connectDb()
         .catch((err) => console.warn('Order expiry:', err.message));
     setInterval(runExpiry, 10 * 60 * 1000).unref();
     runExpiry();
+    // WhatsApp customer messages (cart reminders, order updates); does nothing until switched on in admin.
+    require('./services/whatsappCrmService').startWhatsAppCrm();
     // Free Kundli: fixes the launch cutoff on first start and re-runs generations that died mid-way.
     try {
       await require('./services/kundliService').startKundliJobs();

@@ -377,6 +377,7 @@ exports.abandonedCarts = asyncHandler(async (req, res) => {
     total: c.items.reduce((sum, i) => sum + (i.lineTotal || 0), 0),
     updatedAt: c.updatedAt,
     remindedAt: c.remindedAt,
+    whatsapp: c.wa ? { reminderAt: c.wa.reminderAt, followUpAt: c.wa.followUpAt, lastError: c.wa.lastError } : null,
   }));
   res.json({ carts: rows, pagination: pageMeta(total, page, limit) });
 });

@@ -115,4 +115,42 @@ function validSignature(rawBody, header) {
   return expected.length === got.length && crypto.timingSafeEqual(expected, got);
 }
 
-module.exports = { cfg, isMock, isConfigured, normalizePhone, maskPhone, newCode, sendOtp, validSignature };
+/**
+ * Sends an approved template with text parameters for its body (and an optional URL-button suffix).
+ * Used for customer messages (cart reminders, order updates). Resolves { messageId }; throws with
+ * err.detail = Meta's code/message on failure.
+ */
+async function sendTemplate(phone, name, { lang = 'en', body = [], buttonUrlParam } = {}) {
+  if (isMock()) return { messageId: `mock.${crypto.randomBytes(8).toString('hex')}`, mock: true };
+  const c = cfg();
+  if (!c.token || !c.phoneNumberId) throw fail('WhatsApp is not configured.', 'not_configured', 503);
+  const components = [];
+  if (body.length) components.push({ type: 'body', parameters: body.map((text) => ({ type: 'text', text: String(text ?? '').slice(0, 900) || '-' })) });
+  if (buttonUrlParam) components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: String(buttonUrlParam) }] });
+  let res;
+  try {
+    res = await fetch(`${GRAPH}/${c.phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: phone,
+        type: 'template',
+        template: { name, language: { code: lang }, ...(components.length ? { components } : {}) },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw fail('Could not reach WhatsApp.', 'network');
+  }
+  const json = await res.json().catch(() => ({}));
+  const id = json?.messages?.[0]?.id;
+  if (res.ok && id) return { messageId: id };
+  const e = json?.error || {};
+  const err = fail('WhatsApp did not accept the message.', 'upstream');
+  err.detail = `${e.code || res.status}: ${String(e.message || e.error_data?.details || '').slice(0, 200)}`;
+  throw err;
+}
+
+module.exports = { cfg, isMock, isConfigured, normalizePhone, maskPhone, newCode, sendOtp, sendTemplate, validSignature };

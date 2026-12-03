@@ -24,6 +24,13 @@ const cartSchema = new mongoose.Schema(
     items: [cartItemSchema],
     couponCode: { type: String, default: '', maxlength: 40 },
     remindedAt: Date,
+    // WhatsApp cart reminders: when each was sent and for which cart state (updatedAt at that time).
+    wa: {
+      reminderAt: Date,
+      reminderFor: Date,
+      followUpAt: Date,
+      lastError: String,
+    },
   },
   { timestamps: true }
 );

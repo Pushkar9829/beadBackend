@@ -56,6 +56,11 @@ router.put('/kundli/settings', requireRole('admin'), kundli.adminSaveSettings);
 // WhatsApp login: status and stats for staff; the on/off switch is admin-only.
 router.get('/whatsapp', require('../controllers/whatsappAuthController').adminOverview);
 router.put('/whatsapp/settings', requireRole('admin'), require('../controllers/whatsappAuthController').adminSave);
+// WhatsApp customer messages (cart reminders, order updates).
+router.get('/whatsapp/crm', require('../controllers/whatsappAuthController').adminCrmOverview);
+router.put('/whatsapp/crm', requireRole('admin'), require('../controllers/whatsappAuthController').adminCrmSave);
+router.post('/whatsapp/crm/test', requireRole('admin'), require('../controllers/whatsappAuthController').adminCrmTest);
+router.post('/abandoned-carts/:id/whatsapp', require('../controllers/whatsappAuthController').adminCartReminder);
 router.get('/kundli/:id', kundli.adminGet);
 router.patch('/kundli/:id/details', kundli.adminUpdateDetails);
 router.post('/kundli/:id/generate', requireRole('admin'), kundli.adminGenerate);

@@ -8,6 +8,12 @@ const orderSchema = new mongoose.Schema(
     contactName: String,
     phone: String,
     items: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    // WhatsApp order messages already sent (claimed before sending so they never repeat).
+    wa: {
+      confirmedAt: Date,
+      shippedAt: Date,
+      lastError: String,
+    },
     // Crystal / gemstone certificates uploaded by the admin for this purchase (shown in the customer's orders).
     certificates: {
       type: [

@@ -202,3 +202,39 @@ exports.adminSave = asyncHandler(async (req, res) => {
   await WhatsAppSetting.updateOne({ key: 'main' }, { $set: { enabled: req.body.enabled, updatedBy: req.user?._id } }, { upsert: true });
   res.json({ ok: true, enabled: req.body.enabled });
 });
+
+
+/* ---------------- customer messages (WhatsApp CRM) ---------------- */
+const crm = require('../services/whatsappCrmService');
+
+exports.adminCrmOverview = asyncHandler(async (_req, res) => {
+  const data = await crm.overview();
+  res.json({ ...data, configured: wa.isConfigured(), mock: wa.isMock() });
+});
+
+exports.adminCrmSave = asyncHandler(async (req, res) => {
+  try {
+    const settings = await crm.saveSettings(req.body || {}, req.user?._id);
+    res.json({ settings });
+  } catch (err) {
+    res.status(err.status || 400).json({ message: err.message });
+  }
+});
+
+exports.adminCrmTest = asyncHandler(async (req, res) => {
+  try {
+    const out = await crm.sendTest(String(req.body?.kind || ''), req.body?.phone);
+    res.json({ ok: true, messageId: out.messageId });
+  } catch (err) {
+    res.status(err.status || 400).json({ message: err.message });
+  }
+});
+
+exports.adminCartReminder = asyncHandler(async (req, res) => {
+  try {
+    const out = await crm.remindCartNow(req.params.id);
+    res.json({ ok: true, messageId: out.messageId });
+  } catch (err) {
+    res.status(err.status || 400).json({ message: err.message });
+  }
+});
