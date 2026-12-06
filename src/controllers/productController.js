@@ -187,9 +187,9 @@ const IMPORT_COLUMNS = {
   sku: ['sku', 'code', 'productcode', 'itemcode'],
   slug: ['slug', 'urlslug'],
   category: ['category', 'categoryname', 'subcategory', 'categoryslug'],
-  shortDescription: ['shortdescription', 'short', 'tagline', 'subtitle'],
-  description: ['description', 'details', 'desc', 'longdescription'],
-  benefits: ['benefits', 'benefit', 'energybenefits'],
+  shortDescription: ['shortdescription', 'short', 'shortdesc', 'tagline', 'subtitle', 'summary', 'productshortdescription'],
+  description: ['description', 'details', 'desc', 'longdescription', 'productdescription', 'fulldescription', 'productdetails', 'about'],
+  benefits: ['benefits', 'benefit', 'energybenefits', 'keybenefits', 'productbenefits', 'sacredenergybenefits', 'sacredenergyandbenefits', 'uses'],
   images: ['images', 'image', 'imageurl', 'imageurls', 'photo', 'photos', 'imagefile', 'imagefiles', 'picture'],
   colorHex: ['colorhex', 'color', 'colour'],
   isActive: ['isactive', 'active', 'status', 'visible', 'show'],
@@ -278,8 +278,10 @@ exports.adminImport = asyncHandler(async (req, res) => {
       continue;
     }
     if (!family) {
+      // No family in the sheet: take it from the category when that is clear. Otherwise a new product
+      // gets "others" and an existing product keeps its family.
       const catFamilies = Array.isArray(category?.family) ? category.family : category?.family ? [category.family] : [];
-      family = catFamilies.length === 1 ? catFamilies[0] : 'others';
+      family = catFamilies.length === 1 ? catFamilies[0] : '';
     }
 
     const images = [];
@@ -296,15 +298,17 @@ exports.adminImport = asyncHandler(async (req, res) => {
 
     const compareAt = money(row.compareAtPrice);
     const benefits = String(row.benefits ?? '').split(/[|\n;]/).map((b) => b.trim()).filter(Boolean).slice(0, 8);
-    const data = {
-      name,
-      family,
-      price,
-      description: toStr(row.description, 8000),
-      shortDescription: toStr(row.shortDescription, 500),
-      isActive: flag(row.isActive, true),
-      featured: flag(row.featured, false),
-    };
+    const data = { name, price };
+    // Blank cells leave what an existing product already has (a re-upload must not erase anything).
+    if (family) data.family = family;
+    const isActive = flag(row.isActive, undefined);
+    const featured = flag(row.featured, undefined);
+    if (isActive !== undefined) data.isActive = isActive;
+    if (featured !== undefined) data.featured = featured;
+    const description = toStr(row.description, 8000).trim();
+    const shortDescription = toStr(row.shortDescription, 500).trim();
+    if (description) data.description = description;
+    if (shortDescription) data.shortDescription = shortDescription;
     if (row.stock !== undefined && String(row.stock).trim() !== '') data.stock = Math.max(0, Math.floor(Number(row.stock) || 0));
     if (compareAt && compareAt > price) data.compareAtPrice = compareAt;
     if (benefits.length) data.benefits = benefits;
@@ -322,7 +326,7 @@ exports.adminImport = asyncHandler(async (req, res) => {
         updated += 1;
         results.push({ row: sheetRow, name, action: 'updated', id: existing._id });
       } else {
-        const product = await Product.create({ stock: 0, ...data, slug, sku: sku || makeSku(name) });
+        const product = await Product.create({ stock: 0, family: 'others', isActive: true, featured: false, ...data, slug, sku: sku || makeSku(name) });
         created += 1;
         results.push({ row: sheetRow, name, action: 'created', id: product._id });
       }
