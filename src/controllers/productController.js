@@ -189,7 +189,7 @@ const IMPORT_COLUMNS = {
   category: ['category', 'categoryname', 'subcategory', 'categoryslug'],
   shortDescription: ['shortdescription', 'short', 'shortdesc', 'tagline', 'subtitle', 'summary', 'productshortdescription'],
   description: ['description', 'details', 'desc', 'longdescription', 'productdescription', 'fulldescription', 'productdetails', 'about'],
-  benefits: ['benefits', 'benefit', 'energybenefits', 'keybenefits', 'productbenefits', 'sacredenergybenefits', 'sacredenergyandbenefits', 'uses'],
+  benefits: ['benefits', 'benefit', 'keyfeatures', 'keyfeature', 'features', 'productfeatures', 'energybenefits', 'keybenefits', 'productbenefits', 'sacredenergybenefits', 'sacredenergyandbenefits', 'uses'],
   images: ['images', 'image', 'imageurl', 'imageurls', 'photo', 'photos', 'imagefile', 'imagefiles', 'picture'],
   colorHex: ['colorhex', 'color', 'colour'],
   isActive: ['isactive', 'active', 'status', 'visible', 'show'],
@@ -272,9 +272,11 @@ exports.adminImport = asyncHandler(async (req, res) => {
       }
     }
     const familyRaw = toStr(row.family, 40).toLowerCase().replace(/s$/, '');
-    let family = FAMILIES.find((f) => f.replace(/s$/, '') === familyRaw) || '';
+    // "Kuberstones Mall" is the admin name of the "others" family.
+    const isMall = /^kuber\s*stones?\s*mall$|^mall$/.test(familyRaw.replace(/s$/, ''));
+    let family = isMall ? 'others' : FAMILIES.find((f) => f.replace(/s$/, '') === familyRaw) || '';
     if (!family && toStr(row.family, 40)) {
-      fail(`Family "${toStr(row.family, 40)}" is not one of: crystals, rudraksha, gemstones, others.`);
+      fail(`Family "${toStr(row.family, 40)}" is not one of: crystals, rudraksha, gemstones, Kuberstones Mall (others).`);
       continue;
     }
     if (!family) {
