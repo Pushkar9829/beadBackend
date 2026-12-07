@@ -189,7 +189,8 @@ const IMPORT_COLUMNS = {
   category: ['category', 'categoryname', 'subcategory', 'categoryslug'],
   shortDescription: ['shortdescription', 'short', 'shortdesc', 'tagline', 'subtitle', 'summary', 'productshortdescription'],
   description: ['description', 'details', 'desc', 'longdescription', 'productdescription', 'fulldescription', 'productdetails', 'about'],
-  benefits: ['benefits', 'benefit', 'keyfeatures', 'keyfeature', 'features', 'productfeatures', 'energybenefits', 'keybenefits', 'productbenefits', 'sacredenergybenefits', 'sacredenergyandbenefits', 'uses'],
+  keyFeatures: ['keyfeatures', 'keyfeature', 'features', 'productfeatures'],
+  benefits: ['benefits', 'benefit', 'energybenefits', 'keybenefits', 'productbenefits', 'sacredenergybenefits', 'sacredenergyandbenefits', 'uses'],
   images: ['images', 'image', 'imageurl', 'imageurls', 'photo', 'photos', 'imagefile', 'imagefiles', 'picture'],
   colorHex: ['colorhex', 'color', 'colour'],
   isActive: ['isactive', 'active', 'status', 'visible', 'show'],
@@ -300,6 +301,7 @@ exports.adminImport = asyncHandler(async (req, res) => {
 
     const compareAt = money(row.compareAtPrice);
     const benefits = String(row.benefits ?? '').split(/[|\n;]/).map((b) => b.trim()).filter(Boolean).slice(0, 8);
+    const keyFeatures = String(row.keyFeatures ?? '').split(/[|\n;]/).map((b) => b.trim()).filter(Boolean).slice(0, 10);
     const data = { name, price };
     // Blank cells leave what an existing product already has (a re-upload must not erase anything).
     if (family) data.family = family;
@@ -314,6 +316,7 @@ exports.adminImport = asyncHandler(async (req, res) => {
     if (row.stock !== undefined && String(row.stock).trim() !== '') data.stock = Math.max(0, Math.floor(Number(row.stock) || 0));
     if (compareAt && compareAt > price) data.compareAtPrice = compareAt;
     if (benefits.length) data.benefits = benefits;
+    if (keyFeatures.length) data.keyFeatures = keyFeatures;
     if (images.length) data.images = images;
     if (category) data.categoryId = category._id;
     const color = toStr(row.colorHex, 20).trim();
